@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from diplomacy import Game
     from .game_history import GameHistory
     from .agents.base import BaseAgent
+from scenarios import SCENARIO_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,9 @@ class GameConfig:
             # For now, lists will remain empty.
 
         self.game_factory_path: Optional[str] = self.get_toml_value("scenario.game_factory", None)
+        if self.game_factory_path and self.game_factory_path not in SCENARIO_REGISTRY:
+            logger.error(f"Invalid game_factory: '{self.game_factory_path}'. Not found in SCENARIO_REGISTRY.")
+            raise ValueError(f"Unknown game_factory: {self.game_factory_path}")
         self.scenario_name_from_toml: Optional[str] = self.get_toml_value("scenario.name", None)
 
         # --- Model configuration is now part of agent definitions in the main TOML ---

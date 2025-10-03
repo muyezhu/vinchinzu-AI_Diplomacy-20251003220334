@@ -18,9 +18,9 @@ from ai_diplomacy.logging_setup import setup_logging
 from ai_diplomacy.agent_manager import AgentManager
 from ai_diplomacy.orchestrators.phase_orchestrator import PhaseOrchestrator
 from ai_diplomacy.game_history import GameHistory
-from ai_diplomacy.general_utils import get_valid_orders  # Or determine if still needed
-import scenarios  # For wwi_two_player
-from ai_diplomacy import constants  # Added import
+from ai_diplomacy.general_utils import get_valid_orders
+from scenarios import SCENARIO_REGISTRY
+from ai_diplomacy import constants
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
@@ -134,25 +134,25 @@ async def run_wwi_scenario():
         logger.error("Game factory path not found in configuration (TOML or CLI). Cannot create game.")
         raise ValueError("Missing game_factory_path in config.")
 
-    # The agent IDs from TOML (e.g., ENTENTE_POWERS) are expected by wwi_two_player factory.
-    # GameConfig.players_list should now contain these from the TOML 'agents' list.
-    if not config.players_list or len(config.players_list) < 2:
-        logger.error(f"Expected at least 2 player identifiers (bloc names) from TOML agents list for WWI scenario, found: {config.players_list}")
-        # wwi_two_player factory has defaults, but good to ensure config drives this.
-        # For this specific factory, it can run with defaults if players_list is empty, but we want to test TOML loading.
-        # So, if we intended TOML to provide it, this is an issue.
-        raise ValueError("Insufficient player/bloc identifiers in config.players_list for WWI scenario factory.")
+    # Create Game Instance from scenario registry
+    scenario_name = config.game_factory_path
+    factory_func = SCENARIO_REGISTRY[scenario_name]
 
-    # Ensure game_instance is set on config *before* build_and_validate_agent_maps
-    game = scenarios.wwi_two_player(
-        entente_player=config.players_list[0], # Assumes order in TOML agents list is Entente, Central, Italy
-        central_player=config.players_list[1],
-        italy_controller=config.players_list[2] if len(config.players_list) > 2 else "ITALY_NEUTRAL" # Default if not in TOML
-    )
+    if scenario_name == "wwi_two_player":
+        if len(config.players_list) < 2:
+            raise ValueError(f"WWI scenario requires at least 2 players in config, found {len(config.players_list)}.")
+        game = factory_func(
+            entente_player=config.players_list[0],
+            central_player=config.players_list[1],
+            italy_controller=config.players_list[2] if len(config.players_list) > 2 else "ITALY_NEUTRAL",
+        )
+    else:
+        # Generic call for other potential scenarios in this test file
+        game = factory_func()
+
     config.game_instance = game
-
     logger.info(
-        f"WWI Game created with powers: {list(game.powers.keys())}. Metadata should reflect bloc names from TOML."
+        f"Game created using scenario factory: '{scenario_name}'. Powers: {list(game.powers.keys())}."
     )
 
     agent_manager = AgentManager(config)

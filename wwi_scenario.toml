@@ -2,7 +2,7 @@
 
 [scenario]
 name = "wwi_two_player_test"
-game_factory = "scenarios.wwi_two_player" # Points to the function
+game_factory = "wwi_two_player" # Points to the registered scenario name
 
 [game_settings]
 game_id_prefix = "wwi_test"
