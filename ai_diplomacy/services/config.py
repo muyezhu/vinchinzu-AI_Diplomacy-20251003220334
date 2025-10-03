@@ -3,11 +3,12 @@ Configuration management using Pydantic for validation and type safety.
 Supports both game-level and agent-level configuration.
 """
 
-from typing import List, Optional
-from pydantic import BaseModel, Field, field_validator
+from typing import List, Optional, Callable, Any
+from pydantic import BaseModel, Field, field_validator, model_validator
 import yaml
 import logging
 from .. import constants  # Import constants
+from ..game_config import resolve_game_factory, invoke_game_factory
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +29,35 @@ class GameConfig(BaseModel):
     token_budget: int = constants.DEFAULT_TOKEN_BUDGET
     max_years: Optional[int] = None
     log_level: str = constants.DEFAULT_LOG_LEVEL
+    game_factory_path: Optional[str] = Field(
+        default=None,
+        description="Registered scenario name or dotted path to a game factory.",
+    )
+    game_factory: Optional[Callable[..., Any]] = Field(
+        default=None,
+        description="Resolved game factory callable.",
+        exclude=True,
+    )
 
     model_config = {"extra": "allow"}  # Allow additional fields for flexibility
+
+    @model_validator(mode="after")
+    def _resolve_game_factory(cls, values: "GameConfig") -> "GameConfig":
+        if values.game_factory is None and values.game_factory_path:
+            values.game_factory = resolve_game_factory(values.game_factory_path)
+        return values
+
+    def create_game(self, *player_names: str) -> "Game":
+        """Create a :class:`~diplomacy.Game` using the configured factory."""
+
+        if self.game_factory is None:
+            if not self.game_factory_path:
+                raise ValueError("No game factory configured on GameConfig.")
+            self.game_factory = resolve_game_factory(self.game_factory_path)
+
+        return invoke_game_factory(self.game_factory, list(player_names))
+
+    __call__ = create_game
 
 
 class AgentConfig(BaseModel):

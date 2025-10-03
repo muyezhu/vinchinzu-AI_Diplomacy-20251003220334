@@ -18,7 +18,8 @@ import os
 import logging
 import argparse
 from datetime import datetime
-from typing import Optional, List, Dict, TYPE_CHECKING, Any
+from importlib import import_module
+from typing import Optional, List, Dict, TYPE_CHECKING, Any, Callable
 import toml
 
 # Import GameHistory and DiplomacyAgent only for type hinting if they are complex
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from diplomacy import Game
     from .game_history import GameHistory
     from .agents.base import BaseAgent
+
+from scenarios import SCENARIO_REGISTRY
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +43,71 @@ DEFAULT_MAX_DIARY_TOKENS = 6500
 DEFAULT_BASE_LOG_DIR = os.path.join(os.getcwd(), "logs")
 
 __all__ = ["GameConfig"]
+
+
+def resolve_game_factory(factory_reference: str) -> Callable[..., "Game"]:
+    """Resolve *factory_reference* to a callable, consulting the scenario registry."""
+
+    if factory_reference in SCENARIO_REGISTRY:
+        return SCENARIO_REGISTRY[factory_reference]
+
+    if ":" in factory_reference:
+        module_name, function_name = factory_reference.split(":", 1)
+    elif "." in factory_reference:
+        module_name, function_name = factory_reference.rsplit(".", 1)
+    else:
+        raise ValueError(
+            f"Unknown game factory reference '{factory_reference}'. Provide a registered name or a dotted path."
+        )
+
+    module = import_module(module_name)
+
+    if function_name in SCENARIO_REGISTRY:
+        return SCENARIO_REGISTRY[function_name]
+
+    try:
+        factory_candidate = getattr(module, function_name)
+    except AttributeError as exc:
+        raise ValueError(
+            f"Factory function '{function_name}' not found in module '{module_name}'."
+        ) from exc
+
+    if not callable(factory_candidate):
+        raise TypeError(
+            f"Resolved object '{module_name}.{function_name}' is not callable."
+        )
+
+    return factory_candidate
+
+
+def invoke_game_factory(
+    factory: Callable[..., "Game"], player_names: Optional[List[str]] = None
+) -> "Game":
+    """Invoke *factory* with optional *player_names*, handling scenario quirks."""
+
+    names = list(player_names or [])
+    factory_name = getattr(factory, "__name__", repr(factory))
+
+    if factory_name == "wwi_two_player":
+        entente = names[0] if names else "ENTENTE"
+        central = names[1] if len(names) > 1 else "CENTRAL"
+        italy_controller = names[2] if len(names) > 2 else "NEUTRAL_ITALY"
+        return factory(
+            entente_player=entente,
+            central_player=central,
+            italy_controller=italy_controller,
+        )
+
+    try:
+        return factory(*names)
+    except TypeError as exc:
+        logger.error(
+            "Error calling game factory '%s' with players %s: %s",
+            factory_name,
+            names,
+            exc,
+        )
+        raise
 
 
 class GameConfig:
@@ -132,6 +200,9 @@ class GameConfig:
             # For now, lists will remain empty.
 
         self.game_factory_path: Optional[str] = self.get_toml_value("scenario.game_factory", None)
+        self.game_factory: Optional[Callable[..., "Game"]] = None
+        if self.game_factory_path:
+            self.game_factory = self._resolve_game_factory(self.game_factory_path)
         self.scenario_name_from_toml: Optional[str] = self.get_toml_value("scenario.name", None)
 
         # --- Model configuration is now part of agent definitions in the main TOML ---
@@ -235,6 +306,11 @@ class GameConfig:
             logger.info(f"  Scenario Name (from TOML): {self.scenario_name_from_toml}")
         if self.game_factory_path:
             logger.info(f"  Game Factory Path (from TOML): {self.game_factory_path}")
+        if self.game_factory:
+            logger.info(
+                "  Resolved Game Factory Callable: %s",
+                getattr(self.game_factory, "__name__", repr(self.game_factory)),
+            )
 
     def _parse_agent_data_from_toml(self, agent_entries: List[Dict[str, Any]]) -> None:
         """Parses the 'agents' list from pre-fetched TOML configuration data."""
@@ -304,6 +380,9 @@ class GameConfig:
             return value
         except (KeyError, TypeError):
             return default
+
+    def _resolve_game_factory(self, factory_reference: str) -> Callable[..., "Game"]:
+        return resolve_game_factory(factory_reference)
 
     def build_and_validate_agent_maps(
         self,

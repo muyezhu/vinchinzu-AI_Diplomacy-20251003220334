@@ -3,7 +3,6 @@ import asyncio
 import logging
 import os
 import sys  # For sys.exit
-import importlib  # For dynamically importing game factory
 
 _project_root_dir = os.path.dirname(os.path.abspath(__file__))
 if _project_root_dir not in sys.path:
@@ -22,7 +21,7 @@ from typing import (
 import dotenv
 from diplomacy import Game
 
-from ai_diplomacy.game_config import GameConfig
+from ai_diplomacy.game_config import GameConfig, invoke_game_factory
 from ai_diplomacy.logging_setup import setup_logging
 from ai_diplomacy.agent_manager import AgentManager
 
@@ -138,36 +137,10 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def get_game_from_factory(factory_path: str, player_names: List[str]) -> Game:
-    """Dynamically imports and calls a game factory function."""
-    module_name, func_name = factory_path.split(":")
-    try:
-        module = importlib.import_module(module_name)
-        factory_func: Callable[..., Game] = getattr(module, func_name)
-        # The wwi_two_player factory expects entente_player, central_player
-        # We need to map player_names (which are the agent names) to these roles.
-        # For wwi_2p, we expect two player_names.
-        if func_name == "wwi_two_player" and len(player_names) == 2:
-            # The factory uses these player_names (e.g., "ENTENTE_BLOC") in the game's metadata.
-            # It no longer uses set_owner; AgentManager is responsible for mapping these
-            # bloc names to the actual game powers (e.g., ENGLAND, FRANCE, RUSSIA for ENTENTE_BLOC).
-            return factory_func(
-                entente_player=player_names[0],
-                central_player=player_names[1],
-                italy_controller="NEUTRAL_ITALY",
-            )
-        else:
-            # Fallback for other factories or incorrect player count for wwi_2p
-            # This part might need adjustment depending on other factory signatures
-            logger.warning(
-                f"Generic factory call for {factory_path}. Ensure player_names match factory needs."
-            )
-            return factory_func(
-                *player_names
-            )  # Or however generic factories are called
-    except (ImportError, AttributeError, TypeError) as e:
-        logger.error(f"Error loading game factory '{factory_path}': {e}", exc_info=True)
-        raise
+def get_game_from_factory(factory: Callable[..., Game], player_names: List[str]) -> Game:
+    """Invoke a game factory callable with player names."""
+
+    return invoke_game_factory(factory, player_names)
 
 
 async def main():
@@ -319,25 +292,32 @@ async def main():
             sys.exit(1)
 
         # Create Game Instance
-        game_factory_to_use = config.game_factory_path # This has already incorporated CLI/TOML precedence via GameConfig
+        game_factory_to_use = config.game_factory  # Resolved callable from GameConfig
 
         if game_factory_to_use:
+            factory_name = getattr(
+                game_factory_to_use,
+                "__name__",
+                config.game_factory_path or "game_factory",
+            )
             # actual_player_names_for_game is config.players_list, containing agent IDs from TOML/CLI
             # These IDs might be power names, bloc names, etc., depending on the factory's expectations.
-            if not actual_player_names_for_game and "wwi_two_player" not in game_factory_to_use:
+            if not actual_player_names_for_game and factory_name != "wwi_two_player":
                 # wwi_two_player is a special case that might have its own defaults if no players are passed,
                 # but generally, if a factory is specified, agent IDs (players_list) should also be configured.
                 logger.error(
-                    f"Game factory '{game_factory_to_use}' specified, but no player/agent identifiers found in configuration "
+                    f"Game factory '{factory_name}' specified, but no player/agent identifiers found in configuration "
                     f"(expected in TOML 'agents' list or via CLI)."
                 )
                 sys.exit(1)
-            
+
             game = get_game_from_factory(
-                game_factory_to_use, actual_player_names_for_game 
+                game_factory_to_use, actual_player_names_for_game
             )
             logger.info(
-                f"Game created using factory: {game_factory_to_use}. Agent Identifiers involved: {actual_player_names_for_game}"
+                "Game created using factory: %s. Agent Identifiers involved: %s",
+                config.game_factory_path or factory_name,
+                actual_player_names_for_game,
             )
         else:
             # No game factory specified in TOML or CLI. Create a standard game.

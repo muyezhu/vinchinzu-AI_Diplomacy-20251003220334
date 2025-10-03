@@ -19,7 +19,6 @@ from ai_diplomacy.agent_manager import AgentManager
 from ai_diplomacy.orchestrators.phase_orchestrator import PhaseOrchestrator
 from ai_diplomacy.game_history import GameHistory
 from ai_diplomacy.general_utils import get_valid_orders  # Or determine if still needed
-import scenarios  # For wwi_two_player
 from ai_diplomacy import constants  # Added import
 
 dotenv.load_dotenv()
@@ -129,10 +128,10 @@ async def run_wwi_scenario():
     game_history = GameHistory()
     game: Game
 
-    # Game creation: GameConfig now holds game_factory_path from TOML
-    if not config.game_factory_path:
-        logger.error("Game factory path not found in configuration (TOML or CLI). Cannot create game.")
-        raise ValueError("Missing game_factory_path in config.")
+    # Game creation: GameConfig resolves the game factory callable from TOML
+    if not config.game_factory:
+        logger.error("Game factory not resolved from configuration. Cannot create game.")
+        raise ValueError("Missing or invalid game_factory in config.")
 
     # The agent IDs from TOML (e.g., ENTENTE_POWERS) are expected by wwi_two_player factory.
     # GameConfig.players_list should now contain these from the TOML 'agents' list.
@@ -144,10 +143,12 @@ async def run_wwi_scenario():
         raise ValueError("Insufficient player/bloc identifiers in config.players_list for WWI scenario factory.")
 
     # Ensure game_instance is set on config *before* build_and_validate_agent_maps
-    game = scenarios.wwi_two_player(
-        entente_player=config.players_list[0], # Assumes order in TOML agents list is Entente, Central, Italy
+    game = config.game_factory(
+        entente_player=config.players_list[0],  # Assumes order in TOML agents list is Entente, Central, Italy
         central_player=config.players_list[1],
-        italy_controller=config.players_list[2] if len(config.players_list) > 2 else "ITALY_NEUTRAL" # Default if not in TOML
+        italy_controller=(
+            config.players_list[2] if len(config.players_list) > 2 else "ITALY_NEUTRAL"
+        ),
     )
     config.game_instance = game
 
