@@ -143,8 +143,11 @@ async def run_wwi_scenario():
         # So, if we intended TOML to provide it, this is an issue.
         raise ValueError("Insufficient player/bloc identifiers in config.players_list for WWI scenario factory.")
 
+    # Use the registry to get the scenario factory
+    wwi_factory = scenarios.get_scenario("wwi_two_player")
+    
     # Ensure game_instance is set on config *before* build_and_validate_agent_maps
-    game = scenarios.wwi_two_player(
+    game = wwi_factory(
         entente_player=config.players_list[0], # Assumes order in TOML agents list is Entente, Central, Italy
         central_player=config.players_list[1],
         italy_controller=config.players_list[2] if len(config.players_list) > 2 else "ITALY_NEUTRAL" # Default if not in TOML

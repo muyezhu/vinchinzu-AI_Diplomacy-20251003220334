@@ -139,15 +139,37 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def get_game_from_factory(factory_path: str, player_names: List[str]) -> Game:
-    """Dynamically imports and calls a game factory function."""
-    module_name, func_name = factory_path.split(":")
+    """
+    Dynamically imports and calls a game factory function.
+    
+    Supports two formats:
+    1. Simple registered name (e.g., "wwi_two_player") - uses scenario registry
+    2. Legacy module:function format (e.g., "scenarios:wwi_two_player")
+    """
+    # Check if it's a simple registered name or module:function format
+    if ":" not in factory_path:
+        # Use the scenario registry
+        import scenarios
+        try:
+            factory_func = scenarios.get_scenario(factory_path)
+        except ValueError as e:
+            logger.error(f"Error loading scenario '{factory_path}': {e}")
+            raise
+    else:
+        # Legacy module:function format
+        module_name, func_name = factory_path.split(":")
+        try:
+            module = importlib.import_module(module_name)
+            factory_func: Callable[..., Game] = getattr(module, func_name)
+        except (ImportError, AttributeError) as e:
+            logger.error(f"Error loading game factory '{factory_path}': {e}", exc_info=True)
+            raise
+    
+    # Call the factory function with appropriate arguments
     try:
-        module = importlib.import_module(module_name)
-        factory_func: Callable[..., Game] = getattr(module, func_name)
-        # The wwi_two_player factory expects entente_player, central_player
-        # We need to map player_names (which are the agent names) to these roles.
-        # For wwi_2p, we expect two player_names.
-        if func_name == "wwi_two_player" and len(player_names) == 2:
+        # Check if this is the wwi_two_player scenario
+        factory_name = factory_path.split(":")[-1] if ":" in factory_path else factory_path
+        if factory_name == "wwi_two_player" and len(player_names) == 2:
             # The factory uses these player_names (e.g., "ENTENTE_BLOC") in the game's metadata.
             # It no longer uses set_owner; AgentManager is responsible for mapping these
             # bloc names to the actual game powers (e.g., ENGLAND, FRANCE, RUSSIA for ENTENTE_BLOC).
@@ -156,17 +178,19 @@ def get_game_from_factory(factory_path: str, player_names: List[str]) -> Game:
                 central_player=player_names[1],
                 italy_controller="NEUTRAL_ITALY",
             )
+        elif factory_name in ["standard", "five_player", "six_player"]:
+            # These scenarios don't take any arguments
+            return factory_func()
         else:
-            # Fallback for other factories or incorrect player count for wwi_2p
-            # This part might need adjustment depending on other factory signatures
+            # Fallback for other factories
             logger.warning(
                 f"Generic factory call for {factory_path}. Ensure player_names match factory needs."
             )
             return factory_func(
                 *player_names
             )  # Or however generic factories are called
-    except (ImportError, AttributeError, TypeError) as e:
-        logger.error(f"Error loading game factory '{factory_path}': {e}", exc_info=True)
+    except TypeError as e:
+        logger.error(f"Error calling game factory '{factory_path}': {e}", exc_info=True)
         raise
 
 

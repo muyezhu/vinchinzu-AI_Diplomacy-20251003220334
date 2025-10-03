@@ -1,3 +1,4 @@
+from typing import Callable, Dict
 from diplomacy import Game
 
 
@@ -9,37 +10,21 @@ def wwi_two_player(
       • entente_player controls England, France, Russia
       • central_player controls Austria, Germany, Turkey
       • Italy is neutral until Spring 1915 (coin flip not done here)
+    
+    Note: The actual power ownership mapping is handled by AgentManager.
+    This factory creates the base game structure with metadata.
+    The bloc controllers (e.g., "ENTENTE_BLOC", "CENTRAL_BLOC") are passed
+    as identifiers that the AgentManager will use to create the appropriate
+    BlocLLMAgent instances that control multiple standard powers.
     """
     game = Game(variant="standard", start_year=1914)  # Standard game has all 7 powers
-
-    # Define the bloc controllers as new "powers" in the game metadata/conceptually.
-    # The actual game.powers object will still list the original 7 great powers.
-    # We change ownership of these standard powers to our bloc controllers.
-
-    # Assign control of standard powers to the bloc entities
-    # for p_name in ("ENGLAND", "FRANCE", "RUSSIA"):
-    #     game.set_owner(power_name=p_name, new_owner_name=entente_player)
-
-    # for p_name in ("AUSTRIA", "GERMANY", "TURKEY"):
-    #     game.set_owner(power_name=p_name, new_owner_name=central_player)
-
-    # Set Italy's controller
-    # If italy_controller is None, we can assign it to a special neutral placeholder name
-    # or leave its original owner (ITALY) if that's desired for neutrality.
-    # For this scenario, we want it to be distinct until the coin flip.
-    # italy_actual_controller = italy_controller if italy_controller is not None else "NEUTRAL_ITALY_BLOC" # Not used by current AgentManager
-    # game.set_owner(power_name="ITALY", new_owner_name=italy_actual_controller)
-
+    
     # The game.powers.keys() will still be E,F,R,A,G,T,I.
-    # The game.get_owner(power_name) would return the bloc controller name if set_owner was used.
     # AgentManager will create agents for entente_player, central_player, and NEUTRAL_ITALY.
     # These names (e.g., "ENTENTE_BLOC") are passed as "player_identifier" to AgentManager
     # and then become keys in agent_configurations.
     # The BlocLLMAgent itself knows which standard powers it controls.
-
-    # game.set_metadata("combined_victory_centers", 24)  # custom win check
-    # game.set_metadata("description", f"WWI Two-Player Scenario: {entente_player} (ENG,FRA,RUS) vs {central_player} (AUS,GER,TUR). Italy controlled by {italy_controller if italy_controller else 'Neutral'}.")
-
+    
     return game
 
 
@@ -76,3 +61,57 @@ def six_player_scenario():
         "Standard game, to be configured for 6 active players and 1 neutral via agent types.",
     )
     return game
+
+
+# Scenario Registry System
+SCENARIO_REGISTRY: Dict[str, Callable[..., Game]] = {}
+
+
+def register_scenario(name: str):
+    """
+    Decorator to register a scenario factory function.
+    
+    Usage:
+        @register_scenario("my_scenario")
+        def my_scenario_factory(...) -> Game:
+            ...
+    
+    The registered name can then be used in GameConfig as game_factory_path.
+    """
+    def decorator(func: Callable[..., Game]) -> Callable[..., Game]:
+        SCENARIO_REGISTRY[name] = func
+        return func
+    return decorator
+
+
+# Register all available scenarios
+register_scenario("wwi_two_player")(wwi_two_player)
+register_scenario("standard")(standard_game_template)
+register_scenario("five_player")(five_player_scenario) 
+register_scenario("six_player")(six_player_scenario)
+
+
+def get_scenario(name: str) -> Callable[..., Game]:
+    """
+    Retrieve a registered scenario factory by name.
+    
+    Args:
+        name: The registered name of the scenario
+        
+    Returns:
+        The scenario factory function
+        
+    Raises:
+        ValueError: If the scenario name is not registered
+    """
+    if name not in SCENARIO_REGISTRY:
+        available = ", ".join(sorted(SCENARIO_REGISTRY.keys()))
+        raise ValueError(
+            f"Unknown scenario '{name}'. Available scenarios: {available}"
+        )
+    return SCENARIO_REGISTRY[name]
+
+
+def list_scenarios() -> list[str]:
+    """Return a list of all registered scenario names."""
+    return sorted(SCENARIO_REGISTRY.keys())

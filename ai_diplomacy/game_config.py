@@ -131,7 +131,32 @@ class GameConfig:
             # Depending on game logic, this might be a fatal error.
             # For now, lists will remain empty.
 
-        self.game_factory_path: Optional[str] = self.get_toml_value("scenario.game_factory", None)
+        # Get game factory path and validate if it's a registered scenario
+        raw_game_factory = self.get_toml_value("scenario.game_factory", None)
+        
+        # Import scenarios module to check registry
+        if raw_game_factory:
+            # Check if it's a simple name (registered scenario) vs module:function format
+            if ":" not in raw_game_factory:
+                # It's a simple name, validate against registry
+                try:
+                    import scenarios
+                    scenarios.get_scenario(raw_game_factory)  # This will raise if not registered
+                    self.game_factory_path: Optional[str] = raw_game_factory
+                    logger.info(f"Using registered scenario: {raw_game_factory}")
+                except ValueError as e:
+                    logger.error(f"Invalid scenario name '{raw_game_factory}': {e}")
+                    raise
+                except ImportError as e:
+                    logger.error(f"Could not import scenarios module: {e}")
+                    raise
+            else:
+                # Legacy module:function format
+                self.game_factory_path: Optional[str] = raw_game_factory
+                logger.info(f"Using legacy factory path format: {raw_game_factory}")
+        else:
+            self.game_factory_path: Optional[str] = None
+            
         self.scenario_name_from_toml: Optional[str] = self.get_toml_value("scenario.name", None)
 
         # --- Model configuration is now part of agent definitions in the main TOML ---
