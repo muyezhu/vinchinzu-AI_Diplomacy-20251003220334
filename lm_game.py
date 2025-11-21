@@ -3,17 +3,14 @@ import asyncio
 import logging
 import os
 import sys  # For sys.exit
-import importlib  # For dynamically importing game factory
-
 _project_root_dir = os.path.dirname(os.path.abspath(__file__))
 if _project_root_dir not in sys.path:
     sys.path.insert(0, _project_root_dir)
 
-import time  
+import time
 import traceback  # For exception logging
 from typing import (
     Optional,
-    Callable,
     Any,
     List,
     Dict,
@@ -25,6 +22,7 @@ from diplomacy import Game
 from ai_diplomacy.game_config import GameConfig
 from ai_diplomacy.logging_setup import setup_logging
 from ai_diplomacy.agent_manager import AgentManager
+from scenarios import SCENARIO_REGISTRY
 
 from ai_diplomacy.orchestrators.phase_orchestrator import PhaseOrchestrator
 
@@ -136,38 +134,6 @@ def parse_arguments() -> argparse.Namespace:
 
 
     return parser.parse_args()
-
-
-def get_game_from_factory(factory_path: str, player_names: List[str]) -> Game:
-    """Dynamically imports and calls a game factory function."""
-    module_name, func_name = factory_path.split(":")
-    try:
-        module = importlib.import_module(module_name)
-        factory_func: Callable[..., Game] = getattr(module, func_name)
-        # The wwi_two_player factory expects entente_player, central_player
-        # We need to map player_names (which are the agent names) to these roles.
-        # For wwi_2p, we expect two player_names.
-        if func_name == "wwi_two_player" and len(player_names) == 2:
-            # The factory uses these player_names (e.g., "ENTENTE_BLOC") in the game's metadata.
-            # It no longer uses set_owner; AgentManager is responsible for mapping these
-            # bloc names to the actual game powers (e.g., ENGLAND, FRANCE, RUSSIA for ENTENTE_BLOC).
-            return factory_func(
-                entente_player=player_names[0],
-                central_player=player_names[1],
-                italy_controller="NEUTRAL_ITALY",
-            )
-        else:
-            # Fallback for other factories or incorrect player count for wwi_2p
-            # This part might need adjustment depending on other factory signatures
-            logger.warning(
-                f"Generic factory call for {factory_path}. Ensure player_names match factory needs."
-            )
-            return factory_func(
-                *player_names
-            )  # Or however generic factories are called
-    except (ImportError, AttributeError, TypeError) as e:
-        logger.error(f"Error loading game factory '{factory_path}': {e}", exc_info=True)
-        raise
 
 
 async def main():
@@ -319,34 +285,36 @@ async def main():
             sys.exit(1)
 
         # Create Game Instance
-        game_factory_to_use = config.game_factory_path # This has already incorporated CLI/TOML precedence via GameConfig
+        scenario_name = config.game_factory_path  # This is now the scenario name, e.g., "wwi_two_player"
 
-        if game_factory_to_use:
-            # actual_player_names_for_game is config.players_list, containing agent IDs from TOML/CLI
-            # These IDs might be power names, bloc names, etc., depending on the factory's expectations.
-            if not actual_player_names_for_game and "wwi_two_player" not in game_factory_to_use:
-                # wwi_two_player is a special case that might have its own defaults if no players are passed,
-                # but generally, if a factory is specified, agent IDs (players_list) should also be configured.
-                logger.error(
-                    f"Game factory '{game_factory_to_use}' specified, but no player/agent identifiers found in configuration "
-                    f"(expected in TOML 'agents' list or via CLI)."
+        if scenario_name:
+            # GameConfig has already validated that the name is in the registry.
+            factory_func = SCENARIO_REGISTRY[scenario_name]
+
+            # Special handling for scenarios that require arguments
+            if scenario_name == "wwi_two_player":
+                if len(actual_player_names_for_game) != 2:
+                    logger.error(
+                        f"Scenario '{scenario_name}' requires exactly 2 players (agents), but {len(actual_player_names_for_game)} were provided."
+                    )
+                    sys.exit(1)
+                game = factory_func(
+                    entente_player=actual_player_names_for_game[0],
+                    central_player=actual_player_names_for_game[1],
+                    italy_controller="NEUTRAL_ITALY",
                 )
-                sys.exit(1)
-            
-            game = get_game_from_factory(
-                game_factory_to_use, actual_player_names_for_game 
-            )
+            else:
+                # For factories that take no arguments, like 5- or 6-player scenarios
+                game = factory_func()
+
             logger.info(
-                f"Game created using factory: {game_factory_to_use}. Agent Identifiers involved: {actual_player_names_for_game}"
+                f"Game created using scenario factory: '{scenario_name}'. "
+                f"Agent Identifiers involved: {actual_player_names_for_game}"
             )
         else:
-            # No game factory specified in TOML or CLI. Create a standard game.
-            # Agent configurations (derived from config.players_list from TOML/CLI) MUST be defined for this standard game.
+            # No scenario specified, create a standard 7-power game.
             game = Game()
-            logger.info("Standard game created (no game factory specified in configuration)."
-                        " All game powers must be mapped by the agent configurations provided.")
-            # The subsequent call to config.build_and_validate_agent_maps(game, ...) will ensure
-            # that agent_configurations correctly map all powers in this standard game instance.
+            logger.info("Standard game created (no scenario specified in configuration).")
 
         config.game_instance = game # Assign game instance to config for validation step
 
